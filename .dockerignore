@@ -1,0 +1,26 @@
+node_modules
+npm-debug.log
+.env
+.env.local
+.env.*.local
+dist
+build
+.git
+.gitignore
+.DS_Store
+*.log
+coverage
+.vscode
+.idea
+*.swp
+*.swo
+*~
+
+# Backend specific
+scoutly-backend/uploads
+scoutly-backend/backend.log
+
+# Frontend specific
+scoutly-frontend/dist
+scoutly-frontend/frontend.log
+

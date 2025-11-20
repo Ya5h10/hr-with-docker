@@ -1,8 +1,16 @@
 import axios, { AxiosError, AxiosRequestConfig } from 'axios';
 import { useAuthStore } from '@/stores/authStore';
 
+// Use relative path if VITE_API_URL starts with /, otherwise use full URL
+const getApiBaseURL = () => {
+  const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
+  // If it's a relative path (starts with /), use it as-is
+  // Otherwise, treat it as a full URL
+  return apiUrl.startsWith('/') ? apiUrl : apiUrl;
+};
+
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:3000/api',
+  baseURL: getApiBaseURL(),
   timeout: 30000,
   headers: {
     'Content-Type': 'application/json',
