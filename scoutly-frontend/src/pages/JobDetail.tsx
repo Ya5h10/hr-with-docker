@@ -2110,6 +2110,7 @@ const CandidatesSection = ({
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { id: jobId } = useParams<{ id: string }>();
+  const navigate = useNavigate();
 
   // Get next stage for a candidate
   const getNextStage = (currentStage: CandidatePipelineStage): CandidatePipelineStage | null => {
@@ -2184,7 +2185,7 @@ const CandidatesSection = ({
     const notRecommended = filtered.filter((candidate) => (candidate.matchScore ?? 0) < 60);
 
     return { recommendedCandidates: sortByScore(recommended), notRecommendedCandidates: sortByScore(notRecommended) };
-  }, [candidates.length, search]);
+  }, [candidates, search]);
 
   const toggleSelection = (candidateId: string, checked: boolean) => {
     setSelected((prev) => {
@@ -2355,8 +2356,21 @@ const CandidatesSection = ({
                           </AvatarFallback>
                           <AvatarImage src="" alt={candidate.name} />
                         </Avatar>
-                        <div>
-                          <p className="font-semibold">{candidate.name}</p>
+                        <div
+                          className="cursor-pointer"
+                          onClick={() => navigate(`/candidates/${candidate.id}`)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              navigate(`/candidates/${candidate.id}`);
+                            }
+                          }}
+                          role="button"
+                          tabIndex={0}
+                        >
+                          <p className="font-semibold hover:text-primary transition-colors">
+                            {candidate.name}
+                          </p>
                           <p className="text-xs text-muted-foreground">
                             {candidate.stage ?? 'Prospect'} · {candidate.email ?? 'No email'}
                           </p>
@@ -3091,7 +3105,7 @@ const InterviewsSection = ({
       candidates.filter((candidate) =>
         ['INTERVIEW_SCHEDULED', 'INTERVIEW_COMPLETED'].includes(candidate.pipelineStage)
       ),
-    [candidates.length]
+    [candidates]
   );
 
   const addTimeWindow = () => {

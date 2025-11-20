@@ -18,6 +18,8 @@ import BookingPage from '@/pages/Booking';
 import AICallBookingPage from '@/pages/AICallBooking';
 import TeamPage from '@/pages/Team';
 import IntegrationsPage from '@/pages/Integrations';
+import Funnel from '@/pages/Funnel';
+import CandidateProfile from '@/pages/CandidateProfile';
 import ClientPortal from '@/pages/ClientPortal';
 import ClientShortlist from '@/pages/ClientShortlist';
 import ClientFeedback from '@/pages/ClientFeedback';
@@ -57,6 +59,8 @@ function AppContent() {
             <Route path="/jobs/new" element={<JobForm />} />
             <Route path="/jobs/:id" element={<JobDetail />} />
             <Route path="/jobs/:id/edit" element={<JobForm />} />
+            <Route path="/candidates" element={<Funnel />} />
+            <Route path="/candidates/:id" element={<CandidateProfile />} />
             <Route path="/calendar" element={<CalendarPage />} />
             <Route path="/team" element={<TeamPage />} />
             <Route path="/integrations" element={<IntegrationsPage />} />
