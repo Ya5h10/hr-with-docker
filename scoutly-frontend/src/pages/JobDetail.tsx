@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import {
   ArrowLeft,
   Briefcase,
   Search,
   DollarSign,
   Users,
+  Loader2,
 } from 'lucide-react';
 import { jobService } from '@/services/jobService';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -47,7 +48,9 @@ import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { candidateService } from '@/services/candidateService';
 import { ChevronRight } from 'lucide-react';
+import aiCallSchedulingService from '@/services/aiCallSchedulingService';
 import axios from 'axios';
+import { OnboardingSection } from '@/components/onboarding/OnboardingSection';
 
 const PIPELINE_STAGE_LABELS: Record<CandidatePipelineStage, string> = {
   NEW: 'New Applicants',
@@ -72,6 +75,19 @@ const PIPELINE_STAGE_BADGES: Record<CandidatePipelineStage, string> = {
   HIRED: 'bg-green-100 text-green-700',
   REJECTED: 'bg-rose-100 text-rose-700',
 };
+
+interface BulkSendResult {
+  id: string;
+  callId?: string;
+  candidateId: string;
+  candidateName: string;
+  status: 'success' | 'error';
+  message?: string;
+  timestamp: string;
+}
+
+const DEFAULT_AI_CALL_EMAIL_MESSAGE =
+  'Thanks for booking your AI screening! Reply if you need to reschedule.';
 
 const TAB_VALUES = ['source', 'candidates', 'campaigns', 'ai-calls', 'interviews', 'onboarding'] as const;
 type TabValue = (typeof TAB_VALUES)[number];
@@ -934,6 +950,8 @@ const JobDetail: React.FC = () => {
 
         <TabsContent value="ai-calls">
           <AICallsSection
+            jobId={id!}
+            jobTitle={data.job.title}
             candidates={data.candidates}
             aiCalls={data.aiCalls}
             summary={data.summary}
@@ -969,7 +987,7 @@ const JobDetail: React.FC = () => {
         <TabsContent value="onboarding">
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
             <OnboardingSection
-              communications={data.communications}
+              jobId={id!}
               candidates={data.candidates}
               onJumpToCandidates={jumpToCandidates}
               onQueueCandidates={queueCandidatesForCampaign}
@@ -2365,6 +2383,8 @@ const ratingToPercent = (rating?: AICategoryRating) => {
 };
 
 const AICallsSection = ({
+  jobId,
+  jobTitle,
   candidates,
   aiCalls,
   summary,
@@ -2373,6 +2393,8 @@ const AICallsSection = ({
   onMoveToInterview,
   automationSettings,
 }: {
+  jobId: string;
+  jobTitle: string;
   candidates: JobCandidateSummary[];
   aiCalls: JobCallSummary[];
   summary: JobWorkflowResponse['summary'];
@@ -2383,15 +2405,68 @@ const AICallsSection = ({
 }) => {
   const { toast } = useToast();
   const [selectedCalls, setSelectedCalls] = useState<Set<string>>(new Set());
-  const [confirmationMessage, setConfirmationMessage] = useState(
-    'Thanks for booking your AI screening! Reply if you need to reschedule.'
-  );
   const [isSendingConfirmation, setIsSendingConfirmation] = useState(false);
-  const [hasSentConfirmations, setHasSentConfirmations] = useState(false);
-  const [callWindowDate, setCallWindowDate] = useState('');
-  const [callWindowStart, setCallWindowStart] = useState('');
-  const [callWindowEnd, setCallWindowEnd] = useState('');
-  const [bookingLink, setBookingLink] = useState('https://meet.scoutly.ai/ai-call');
+  const storageKey = (suffix: string) => `ai-call-scheduling-${jobId}-${suffix}`;
+  const [emailMessage, setEmailMessage] = useState(() => {
+    if (typeof window === 'undefined') return DEFAULT_AI_CALL_EMAIL_MESSAGE;
+    return window.localStorage.getItem(storageKey('message')) ?? DEFAULT_AI_CALL_EMAIL_MESSAGE;
+  });
+  const [bulkSendResults, setBulkSendResults] = useState<BulkSendResult[]>(() => {
+    if (typeof window === 'undefined') return [];
+    const stored = window.localStorage.getItem(storageKey('results'));
+    if (!stored) return [];
+    try {
+      return JSON.parse(stored) as BulkSendResult[];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(storageKey('message'), emailMessage);
+  }, [emailMessage, jobId]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(storageKey('results'), JSON.stringify(bulkSendResults));
+  }, [bulkSendResults, jobId]);
+  const clearBulkHistory = () => {
+    setBulkSendResults([]);
+    if (typeof window === 'undefined') return;
+    window.localStorage.removeItem(storageKey('results'));
+  };
+  const generateLinkMutation = useMutation({
+    mutationFn: (callId: string) =>
+      aiCallSchedulingService.generateSchedulingLink(callId, { sendEmail: false }),
+    onSuccess: async (data) => {
+      try {
+        if (navigator?.clipboard?.writeText) {
+          await navigator.clipboard.writeText(data.schedulingUrl);
+          toast({
+            title: 'Scheduling link copied',
+            description: 'Link copied to clipboard.',
+          });
+        } else {
+          toast({
+            title: 'Scheduling link ready',
+            description: data.schedulingUrl,
+          });
+        }
+      } catch (clipboardError) {
+        console.error('Clipboard error:', clipboardError);
+        toast({
+          title: 'Scheduling link ready',
+          description: data.schedulingUrl,
+        });
+      }
+    },
+    onError: (error: any) => {
+      toast({
+        title: 'Unable to generate scheduling link',
+        description: error?.response?.data?.error ?? 'Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
 
   const scheduledCalls = aiCalls.filter((call) => call.status === 'SCHEDULED');
   const completedCalls = aiCalls.filter((call) => call.status === 'COMPLETED');
@@ -2408,6 +2483,16 @@ const AICallsSection = ({
     [candidates.length]
   );
 
+  const aiCallLookup = useMemo(() => {
+    const map = new Map<string, JobCallSummary>();
+    aiCalls.forEach((call) => {
+      if (!map.has(call.candidate.id)) {
+        map.set(call.candidate.id, call);
+      }
+    });
+    return map;
+  }, [aiCalls]);
+
   const toggleCallSelection = (callId: string, checked: boolean, selectable: boolean) => {
     if (!selectable) return;
     setSelectedCalls((prev) => {
@@ -2419,6 +2504,10 @@ const AICallsSection = ({
       }
       return next;
     });
+  };
+
+  const handleGenerateSchedulingLink = (callId: string) => {
+    generateLinkMutation.mutate(callId);
   };
 
   const moveSelected = async (calls: JobCallSummary[]) => {
@@ -2501,12 +2590,15 @@ const AICallsSection = ({
                 <th>Alignment</th>
                 <th>Engagement</th>
                 <th>Scheduled Time</th>
+                <th className="text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
               {calls.map((call) => {
                 const candidate = candidateLookup.get(call.candidate.id);
                 const selectable = call.status === 'COMPLETED';
+                const isGeneratingLink =
+                  generateLinkMutation.isPending && generateLinkMutation.variables === call.id;
                 return (
                   <tr key={call.id} className="border-b last:border-0">
                     <td>
@@ -2562,6 +2654,31 @@ const AICallsSection = ({
                       <ScoreBadge value={getCategoryScore(call, 'ENGAGEMENT')} />
                     </td>
                     <td>{call.scheduledAt ? formatDateTime(call.scheduledAt) : '—'}</td>
+                    <td className="py-3 text-right">
+                      {call.status === 'COMPLETED' ? (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      ) : (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            handleGenerateSchedulingLink(call.id);
+                          }}
+                          disabled={isGeneratingLink}
+                        >
+                          {isGeneratingLink ? (
+                            <>
+                              <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                              Generating...
+                            </>
+                          ) : (
+                            'Get Link'
+                          )}
+                        </Button>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
@@ -2592,26 +2709,99 @@ const AICallsSection = ({
       });
       return;
     }
-    if (!callWindowDate || !callWindowStart || !callWindowEnd || !bookingLink.trim()) {
+
+    const candidateEntries = confirmationPool.map((candidate) => ({
+      candidate,
+      call: aiCallLookup.get(candidate.id) ?? null,
+    }));
+
+  const missingCallResults: BulkSendResult[] = candidateEntries
+    .filter((entry) => !entry.call || entry.call.status === 'COMPLETED')
+    .map((entry, index) => ({
+        id: `${entry.candidate.id}-missing-${Date.now()}-${index}`,
+        candidateId: entry.candidate.id,
+        candidateName: entry.candidate.name,
+        status: 'error',
+      message: entry.call
+        ? 'AI call already completed for this candidate.'
+        : 'No AI call record found for this candidate.',
+        timestamp: new Date().toISOString(),
+      }));
+
+  const entries = candidateEntries.filter(
+    (entry): entry is { candidate: JobCandidateSummary; call: JobCallSummary } =>
+      Boolean(entry.call) && entry.call.status !== 'COMPLETED'
+  );
+
+    if (!entries.length) {
+      setBulkSendResults((prev) => [...missingCallResults, ...prev].slice(0, 20));
       toast({
-        title: 'Add scheduling info',
-        description: 'Pick a date, timeframe, and booking link before sending.',
+        title: 'No AI calls available',
+        description: 'Create AI calls before sending scheduling links.',
         variant: 'destructive',
       });
       return;
     }
+
     setIsSendingConfirmation(true);
     try {
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      toast({
-        title: 'Confirmation sent',
-        description: `${confirmationPool.length} candidates received the booking link for ${callWindowDate}.`,
-      });
-      onRefresh();
-      setConfirmationMessage(
-        'Thanks for booking your AI screening! Reply if you need to reschedule.'
+      const settled = await Promise.allSettled(
+        entries.map(({ call }) =>
+          aiCallSchedulingService.generateSchedulingLink(call.id, {
+            regenerate: true,
+            sendEmail: true,
+            message: emailMessage,
+          })
+        )
       );
-      setHasSentConfirmations(true);
+      const timestamp = new Date().toISOString();
+      const attemptResults: BulkSendResult[] = settled.map((result, index) => {
+        const { candidate, call } = entries[index];
+        if (result.status === 'fulfilled') {
+          return {
+            id: `${call.id}-${timestamp}-${index}`,
+            callId: call.id,
+            candidateId: candidate.id,
+            candidateName: candidate.name,
+            status: 'success',
+            message: `${result.value.availableSlotsCount} slots available`,
+            timestamp,
+          };
+        }
+        const errorMessage =
+          result.reason?.response?.data?.error ??
+          result.reason?.message ??
+          'Unable to send scheduling link';
+        return {
+          id: `${call.id}-${timestamp}-${index}`,
+          callId: call.id,
+          candidateId: candidate.id,
+          candidateName: candidate.name,
+          status: 'error',
+          message: errorMessage,
+          timestamp,
+        };
+      });
+
+      const combinedResults = [...attemptResults, ...missingCallResults];
+      if (combinedResults.length) {
+        setBulkSendResults((prev) => [...combinedResults, ...prev].slice(0, 20));
+      }
+
+      const successCount = combinedResults.filter((result) => result.status === 'success').length;
+      const failureCount = combinedResults.length - successCount;
+
+      toast({
+        title: successCount ? 'Scheduling links sent' : 'Unable to send scheduling links',
+        description: successCount
+          ? `${successCount} sent${failureCount ? ` • ${failureCount} failed` : ''}`
+          : 'Every attempt failed. Please try again.',
+        variant: successCount ? 'default' : 'destructive',
+      });
+
+      if (successCount) {
+        onRefresh();
+      }
     } finally {
       setIsSendingConfirmation(false);
     }
@@ -2665,97 +2855,95 @@ const AICallsSection = ({
     );
   };
 
-  if (hasSentConfirmations) {
-    return (
-      <div className="space-y-6">
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-          <div className="space-y-6">
-            <CallAnalyticsCards summary={summary} totalCalls={aiCalls.length} completed={completedCalls.length} />
-            {renderCallTable(completedCalls, 'Completed', 'COMPLETED')}
-            {renderCallTable(scheduledCalls, 'Scheduled', 'SCHEDULED')}
-            {renderCallTable(pendingCalls, 'Pending', 'PENDING')}
-            {renderCallTable(failedCalls, 'Failed', 'FAILED')}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-6">
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-6">
           {renderAICallCandidatesTable()}
+          <CallAnalyticsCards
+            summary={summary}
+            totalCalls={aiCalls.length}
+            completed={completedCalls.length}
+          />
+          {renderCallTable(completedCalls, 'Completed', 'COMPLETED')}
+          {renderCallTable(scheduledCalls, 'Scheduled', 'SCHEDULED')}
+          {renderCallTable(pendingCalls, 'Pending', 'PENDING')}
+          {renderCallTable(failedCalls, 'Failed', 'FAILED')}
         </div>
         <div className="space-y-6">
           <Card className="p-5 space-y-4">
             <div>
               <p className="text-xs text-muted-foreground uppercase tracking-wide">Send confirmations</p>
-              <h3 className="text-lg font-semibold">Lock in AI Call expectations</h3>
+              <h3 className="text-lg font-semibold">Share personalized scheduling links</h3>
               <p className="text-sm text-muted-foreground">
-                After this email, the AI takes over scheduling, reminders, and scoring.
+                Each candidate receives their own link for the {jobTitle} role. They can revisit it any time
+                to reschedule without reaching out.
               </p>
             </div>
-            <form className="space-y-3" onSubmit={handleSendConfirmation}>
-              <div className="grid gap-3 md:grid-cols-3">
-                <Input
-                  type="date"
-                  value={callWindowDate}
-                  onChange={(event) => setCallWindowDate(event.target.value)}
-                />
-                <Input
-                  type="time"
-                  value={callWindowStart}
-                  onChange={(event) => setCallWindowStart(event.target.value)}
-                />
-                <Input
-                  type="time"
-                  value={callWindowEnd}
-                  onChange={(event) => setCallWindowEnd(event.target.value)}
-                />
-              </div>
-              <Input
-                value={bookingLink}
-                onChange={(event) => setBookingLink(event.target.value)}
-                placeholder="Booking link (e.g. https://cal.scoutly.ai/ai-call)"
+            <form className="space-y-4" onSubmit={handleSendConfirmation}>
+              <textarea
+                value={emailMessage}
+                onChange={(event) => setEmailMessage(event.target.value)}
+                className="min-h-[120px] w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                placeholder="Add extra context or instructions (optional)..."
               />
               <p className="text-xs text-muted-foreground">
-                This invite goes to {confirmationPool.length} candidates currently in AI Calling.
+                {confirmationPool.length
+                  ? `This note will be included in ${confirmationPool.length} email${
+                      confirmationPool.length === 1 ? '' : 's'
+                    }.`
+                  : 'No candidates in the AI Call stage yet.'}
               </p>
-              <textarea
-                value={confirmationMessage}
-                onChange={(event) => setConfirmationMessage(event.target.value)}
-                className="min-h-[110px] w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                placeholder="Write a quick confirmation..."
-              />
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="submit"
-                  disabled={
-                    isSendingConfirmation ||
-                    !confirmationPool.length ||
-                    !callWindowDate ||
-                    !callWindowStart ||
-                    !callWindowEnd ||
-                    !bookingLink.trim()
-                  }
-                >
-                  {isSendingConfirmation ? 'Sending...' : 'Send confirmation'}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() =>
-                    setConfirmationMessage(
-                      'Hi there! Your AI screening is confirmed—feel free to reply if you want to reschedule.'
-                    )
-                  }
-                >
-                  Use template
-                </Button>
-              </div>
+              <Button
+                type="submit"
+                disabled={isSendingConfirmation || !confirmationPool.length}
+                className="w-full"
+              >
+                {isSendingConfirmation
+                  ? 'Sending...'
+                  : `Send scheduling links (${confirmationPool.length})`}
+              </Button>
             </form>
           </Card>
+          {bulkSendResults.length > 0 && (
+            <Card className="p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium">Recent scheduling attempts</p>
+                  <p className="text-xs text-muted-foreground">Latest attempts appear first.</p>
+                </div>
+                <Button variant="ghost" size="sm" onClick={clearBulkHistory}>
+                  Clear
+                </Button>
+              </div>
+              <div className="space-y-2 max-h-64 overflow-y-auto">
+                {bulkSendResults.map((result) => (
+                  <div
+                    key={result.id}
+                    className="flex items-center justify-between gap-3 rounded-md border p-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium truncate">{result.candidateName}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {new Date(result.timestamp).toLocaleString()}
+                      </p>
+                      {result.message && (
+                        <p className="text-xs text-muted-foreground truncate">{result.message}</p>
+                      )}
+                    </div>
+                    <Badge
+                      variant={result.status === 'success' ? 'default' : 'destructive'}
+                      className={
+                        result.status === 'success' ? 'bg-emerald-100 text-emerald-700' : undefined
+                      }
+                    >
+                      {result.status === 'success' ? 'Sent' : 'Failed'}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
         </div>
       </div>
     </div>
@@ -3266,172 +3454,7 @@ const InterviewSummaryCards = ({
   </div>
 );
 
-const OnboardingSection = ({
-  communications,
-  candidates,
-  onJumpToCandidates,
-  onQueueCandidates,
-}: {
-  communications: JobCommunicationSummary[];
-  candidates: JobCandidateSummary[];
-  onJumpToCandidates: () => void;
-  onQueueCandidates: (ids: string[]) => void;
-}) => {
-  const [taskState, setTaskState] = useState<Record<string, boolean>>({
-    paperwork: false,
-    equipment: false,
-    orientation: false,
-  });
-
-  const offerCandidates = candidates.filter((candidate) => candidate.pipelineStage === 'OFFER');
-  const hiredCandidates = candidates.filter((candidate) => candidate.pipelineStage === 'HIRED');
-  const latestComms = communications.slice(0, 5);
-
-  const toggleTask = (taskId: string, checked: boolean) => {
-    setTaskState((prev) => ({ ...prev, [taskId]: checked }));
-  };
-
-  return (
-    <div className="space-y-6">
-      <Card className="p-4 space-y-3">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-xs text-muted-foreground uppercase tracking-wide">Onboarding checklist</p>
-            <h3 className="text-lg font-semibold">Keep new hires engaged</h3>
-          </div>
-          <Button variant="outline" onClick={onJumpToCandidates}>
-            View plan
-          </Button>
-        </div>
-        <div className="space-y-2">
-          {[
-            { id: 'paperwork', label: 'Collect signed paperwork & IDs' },
-            { id: 'equipment', label: 'Ship laptop and equipment' },
-            { id: 'orientation', label: 'Book day-one orientation' },
-          ].map((task) => (
-            <label key={task.id} className="flex items-center gap-3 text-sm">
-              <Checkbox
-                checked={taskState[task.id]}
-                onCheckedChange={(checked) => toggleTask(task.id, Boolean(checked))}
-              />
-              {task.label}
-            </label>
-          ))}
-        </div>
-      </Card>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card className="p-4 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-xs text-muted-foreground uppercase tracking-wide">Pending offers</p>
-              <h3 className="text-lg font-semibold">{offerCandidates.length} candidates</h3>
-            </div>
-            <Button
-              variant="outline"
-              onClick={() => onQueueCandidates(offerCandidates.map((candidate) => candidate.id))}
-              disabled={!offerCandidates.length}
-            >
-              Send offer kit
-            </Button>
-          </div>
-          <div className="space-y-3">
-            {offerCandidates.slice(0, 5).map((candidate) => (
-              <div key={candidate.id} className="flex items-center justify-between text-sm">
-                <div>
-                  <p className="font-semibold">{candidate.name}</p>
-                  <p className="text-xs text-muted-foreground">{candidate.email ?? 'No email'}</p>
-                </div>
-                <Badge variant="outline">Offer</Badge>
-              </div>
-            ))}
-            {offerCandidates.length === 0 && (
-              <p className="text-sm text-muted-foreground">No open offers right now.</p>
-            )}
-          </div>
-        </Card>
-
-        <Card className="p-4 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-xs text-muted-foreground uppercase tracking-wide">Welcome touchpoints</p>
-              <h3 className="text-lg font-semibold">Recent communications</h3>
-            </div>
-            <Button variant="outline" onClick={onJumpToCandidates}>
-              Send update
-            </Button>
-          </div>
-          <div className="space-y-3">
-            {latestComms.length === 0 && (
-              <p className="text-sm text-muted-foreground">No onboarding communications logged.</p>
-            )}
-            {latestComms.map((item) => (
-              <div key={item.id} className="border rounded-lg p-3">
-                <p className="text-sm font-semibold">{item.subject ?? item.type}</p>
-                <p className="text-xs text-muted-foreground">
-                  {item.candidate?.name ?? 'Unknown candidate'} · {new Date(item.createdAt).toLocaleString()}
-                </p>
-              </div>
-            ))}
-          </div>
-        </Card>
-      </div>
-
-      <Card className="p-4 space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-xs text-muted-foreground uppercase tracking-wide">New hires</p>
-            <h3 className="text-lg font-semibold">{hiredCandidates.length} onboarding</h3>
-          </div>
-          <Button onClick={onJumpToCandidates} disabled={!hiredCandidates.length}>
-            Kickoff onboarding
-          </Button>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-sm">
-            <thead>
-              <tr className="text-left text-muted-foreground">
-                <th>Candidate</th>
-                <th>Stage</th>
-                <th>Start date</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {hiredCandidates.slice(0, 5).map((candidate) => (
-                <tr key={candidate.id} className="border-b last:border-0">
-                  <td>
-                    <div className="font-semibold">{candidate.name}</div>
-                    <p className="text-xs text-muted-foreground">{candidate.email ?? 'No email'}</p>
-                  </td>
-                  <td>
-                    <Badge variant="secondary">Hired</Badge>
-                  </td>
-                  <td>{candidate.updatedAt ? new Date(candidate.updatedAt).toLocaleDateString() : 'TBD'}</td>
-                  <td>
-                    <Button variant="link" className="px-0" onClick={onJumpToCandidates}>
-                      Assign buddy
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-              {hiredCandidates.length === 0 && (
-                <tr>
-                  <td colSpan={4} className="py-6 text-center text-sm text-muted-foreground">
-                    No hires awaiting onboarding.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </Card>
-    </div>
-  );
-};
-
-
-// Removed unused Stat component
+// Removed old OnboardingSection - now using @/components/onboarding/OnboardingSection
 
 const JobWorkflowSkeleton = ({ onBack }: { onBack: () => void }) => (
   <div className="min-h-screen bg-background">

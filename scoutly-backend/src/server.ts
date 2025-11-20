@@ -13,6 +13,8 @@ import communicationRoutes from './routes/communication.routes';
 import aiRoutes from './routes/ai.routes';
 import scheduleRoutes from './routes/schedule.routes';
 import aiCallRoutes from './routes/aiCall.routes';
+import onboardingRoutes from './routes/onboarding.routes';
+import aiCallSchedulingRoutes from './routes/aiCallScheduling.routes';
 import { errorHandler } from './middleware/errorHandler';
 import { initializeSocket } from './socket';
 
@@ -81,6 +83,8 @@ app.get('/', (req, res) => {
       ai: '/api/ai',
       schedule: '/api/schedule',
       aiCalls: '/api/ai-calls',
+      onboarding: '/api/jobs/:jobId/onboarding',
+      aiCallScheduling: '/api/ai-call/:token',
       webhooks: '/api/webhooks/vapi'
     }
   });
@@ -102,6 +106,8 @@ app.use('/api/communications', communicationRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/schedule', scheduleRoutes);
 app.use('/api', aiCallRoutes);
+app.use('/api', onboardingRoutes);
+app.use('/api', aiCallSchedulingRoutes);
 
 // Error handling middleware (must be last)
 app.use(errorHandler);

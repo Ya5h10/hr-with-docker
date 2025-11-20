@@ -186,6 +186,9 @@ model Candidate {
   shortlists      Shortlist[]
   campaignRecipients CampaignRecipient[]
   availabilitySlots AvailabilitySlot[]
+  onboardingSubmissions OnboardingFormSubmission[]
+  onboardingFormSubmitted Boolean? @default(false) @map("onboarding_form_submitted")
+  onboardingFormSubmittedAt DateTime? @map("onboarding_form_submitted_at")
   
   @@unique([email, consultancyId])
   @@index([jobId])
@@ -438,6 +441,9 @@ model Job {
   aiCalls           AICall[]
   messages          Message[]
   availabilitySlots AvailabilitySlot[]
+  onboardingDocuments OnboardingDocument[]
+  onboardingForm      JobOnboardingForm?
+  onboardingSubmissions OnboardingFormSubmission[]
   
   @@map("jobs")
 }
@@ -852,6 +858,63 @@ model CreditTransaction {
   createdAt     DateTime          @default(now())
   
   @@map("credit_transactions")
+}
+
+// ============================================
+// PHASE 16: Onboarding
+// ============================================
+
+model OnboardingDocument {
+  id          String   @id @default(uuid())
+  jobId       String
+  job         Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  name        String
+  type        String   // CONTRACT, OFFER_LETTER, POLICY, OTHER
+  url         String
+  size        Int      // bytes
+  uploadedBy  String
+  uploadedAt  DateTime @default(now())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("onboarding_documents")
+  @@index([jobId])
+}
+
+model JobOnboardingForm {
+  id          String   @id @default(uuid())
+  jobId       String   @unique
+  job         Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  formUrl     String   @unique
+  token       String   @unique
+  status      String   @default("ACTIVE")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("job_onboarding_forms")
+  @@index([jobId])
+  @@index([token])
+}
+
+model OnboardingFormSubmission {
+  id              String   @id @default(uuid())
+  candidateId     String
+  candidate       Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  jobId           String
+  job             Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  formData        Json
+  signedDocuments Json?    // Array of document URLs
+  status          String   @default("PENDING")
+  token           String   @unique
+  submittedAt     DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("onboarding_form_submissions")
+  @@index([candidateId])
+  @@index([jobId])
+  @@index([token])
+  @@index([status])
 }
 
 // ============================================

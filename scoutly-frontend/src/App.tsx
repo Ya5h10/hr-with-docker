@@ -15,6 +15,7 @@ import JobForm from '@/pages/JobForm';
 import JobDetail from '@/pages/JobDetail';
 import CalendarPage from '@/pages/Calendar';
 import BookingPage from '@/pages/Booking';
+import AICallBookingPage from '@/pages/AICallBooking';
 import TeamPage from '@/pages/Team';
 import IntegrationsPage from '@/pages/Integrations';
 import ClientPortal from '@/pages/ClientPortal';
@@ -24,6 +25,7 @@ import ClientReports from '@/pages/ClientReports';
 import Credits from '@/pages/Credits';
 import CreditSettings from '@/pages/CreditSettings';
 import ClientCandidateDetail from '@/pages/ClientCandidateDetail';
+import CandidateOnboardingForm from '@/pages/CandidateOnboardingForm';
 
 function AppContent() {
   // Initialize socket connection
@@ -38,6 +40,8 @@ function AppContent() {
           <Route path="/register" element={<Register />} />
           <Route path="/forgot-password" element={<div className="min-h-screen flex items-center justify-center"><p>Forgot Password - Coming Soon</p></div>} />
           <Route path="/booking/:token" element={<BookingPage />} />
+          <Route path="/ai-call/:token" element={<AICallBookingPage />} />
+          <Route path="/onboarding/:token" element={<CandidateOnboardingForm />} />
 
           {/* Protected routes */}
           <Route
