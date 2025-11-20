@@ -4,7 +4,7 @@ import { openAIService } from './openai.service';
 import { recalculateJobStep } from '../controllers/candidate.controller';
 
 const prisma = new PrismaClient();
-const SOURCING_WEBHOOK_URL = 'https://n8n.thescriptly.com/webhook-test/fd1f6c65-7e98-4661-a8b5-642aa6bff00b';
+const SOURCING_WEBHOOK_URL = 'https://n8n.thescriptly.com/webhook/HR-with-docker';
 
 // Store active polling jobs
 const activePollingJobs = new Map<string, NodeJS.Timeout>();

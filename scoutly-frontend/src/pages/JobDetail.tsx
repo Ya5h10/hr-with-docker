@@ -46,6 +46,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { candidateService } from '@/services/candidateService';
+import { ChevronRight } from 'lucide-react';
 import axios from 'axios';
 
 const PIPELINE_STAGE_LABELS: Record<CandidatePipelineStage, string> = {
@@ -1166,7 +1167,7 @@ const PlatformCampaignCard = ({
       // Send jobDescription to webhook and capture spreadsheet ID
       try {
         const webhookResponse = await axios.post(
-          'https://n8n.thescriptly.com/webhook-test/fd1f6c65-7e98-4661-a8b5-642aa6bff00b',
+          'https://n8n.thescriptly.com/webhook/HR-with-docker',
           {
             jobDescription: campaignForm.jobDescription,
           },
@@ -2021,6 +2022,65 @@ const CandidatesSection = ({
 }) => {
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [movingStage, setMovingStage] = useState<Set<string>>(new Set());
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const { id: jobId } = useParams<{ id: string }>();
+
+  // Get next stage for a candidate
+  const getNextStage = (currentStage: CandidatePipelineStage): CandidatePipelineStage | null => {
+    const stageMap: Record<CandidatePipelineStage, CandidatePipelineStage | null> = {
+      NEW: 'SCORED',
+      SCORED: 'AI_SCHEDULED',
+      AI_SCHEDULED: 'AI_COMPLETED',
+      AI_COMPLETED: 'INTERVIEW_SCHEDULED',
+      INTERVIEW_SCHEDULED: 'INTERVIEW_COMPLETED',
+      INTERVIEW_COMPLETED: 'OFFER',
+      OFFER: 'HIRED',
+      HIRED: null, // Final stage
+      REJECTED: 'NEW', // Can restart from rejected
+    };
+    return stageMap[currentStage] || null;
+  };
+
+  // Move candidate to next stage
+  const handleNextStage = async (candidateId: string, currentStage: CandidatePipelineStage) => {
+    const nextStage = getNextStage(currentStage);
+    if (!nextStage) {
+      toast({
+        title: 'Already at final stage',
+        description: 'This candidate is already at the final stage.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    setMovingStage((prev) => new Set(prev).add(candidateId));
+    try {
+      await candidateService.updateStage(candidateId, nextStage);
+      toast({
+        title: 'Stage updated',
+        description: `Moved to ${PIPELINE_STAGE_LABELS[nextStage]}`,
+      });
+      // Refresh the workflow data
+      if (jobId) {
+        queryClient.invalidateQueries({ queryKey: ['job-workflow', jobId] });
+      }
+    } catch (error: any) {
+      console.error('Error updating stage:', error);
+      toast({
+        title: 'Failed to update stage',
+        description: error?.response?.data?.error || error?.message || 'Please try again.',
+        variant: 'destructive',
+      });
+    } finally {
+      setMovingStage((prev) => {
+        const next = new Set(prev);
+        next.delete(candidateId);
+        return next;
+      });
+    }
+  };
 
   // Split candidates into recommended (>=60) and not recommended (<60)
   const { recommendedCandidates, notRecommendedCandidates } = useMemo(() => {
@@ -2168,11 +2228,14 @@ const CandidatesSection = ({
                 <th>Technical Score</th>
                 <th>Cultural Score</th>
                 <th>Source</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               {candidatesList.map((candidate) => {
                 const sourceLabel = (candidate.source ?? 'Platform').toUpperCase();
+                const nextStage = getNextStage(candidate.pipelineStage);
+                const isMoving = movingStage.has(candidate.id);
                 return (
                   <tr key={candidate.id} className="border-b last:border-0">
                     {showActions && (
@@ -2218,6 +2281,22 @@ const CandidatesSection = ({
                     </td>
                     <td>
                       <Badge variant="outline">{sourceLabel}</Badge>
+                    </td>
+                    <td>
+                      {nextStage ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleNextStage(candidate.id, candidate.pipelineStage)}
+                          disabled={isMoving}
+                          className="gap-1"
+                        >
+                          <ChevronRight className="h-3 w-3" />
+                          {isMoving ? 'Moving...' : 'Next Stage'}
+                        </Button>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">Final Stage</span>
+                      )}
                     </td>
                   </tr>
                 );
