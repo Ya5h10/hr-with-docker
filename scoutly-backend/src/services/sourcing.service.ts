@@ -17,7 +17,7 @@ export class SourcingService {
   /**
    * Extract Google Sheets ID from URL
    */
-  private extractSheetId(url: string): string | null {
+  extractSheetId(url: string): string | null {
     try {
       // Handle different Google Sheets URL formats
       const patterns = [
@@ -52,21 +52,55 @@ export class SourcingService {
   }
 
   /**
-   * Parse CSV data from Google Sheets
+   * Parse CSV data from Google Sheets (handles multi-line fields)
    */
   private parseCsvData(csvText: string): any[] {
-    const lines = csvText.split('\n').filter(line => line.trim());
-    if (lines.length < 2) {
+    // First, properly split CSV into rows handling multi-line quoted fields
+    const rows: string[] = [];
+    let currentRow = '';
+    let inQuotes = false;
+    
+    for (let i = 0; i < csvText.length; i++) {
+      const char = csvText[i];
+      const nextChar = csvText[i + 1];
+      
+      if (char === '"') {
+        if (inQuotes && nextChar === '"') {
+          // Escaped quote
+          currentRow += '"';
+          i++;
+        } else {
+          // Toggle quote state
+          inQuotes = !inQuotes;
+          currentRow += char;
+        }
+      } else if (char === '\n' && !inQuotes) {
+        // End of row (only if not inside quotes)
+        if (currentRow.trim()) {
+          rows.push(currentRow);
+        }
+        currentRow = '';
+      } else {
+        currentRow += char;
+      }
+    }
+    
+    // Add last row if exists
+    if (currentRow.trim()) {
+      rows.push(currentRow);
+    }
+
+    if (rows.length < 2) {
       return [];
     }
 
     // Parse header row
-    const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
+    const headers = this.parseCsvLine(rows[0]).map(h => h.trim().replace(/^"|"$/g, ''));
     const candidates: any[] = [];
 
     // Parse data rows
-    for (let i = 1; i < lines.length; i++) {
-      const values = this.parseCsvLine(lines[i]);
+    for (let i = 1; i < rows.length; i++) {
+      const values = this.parseCsvLine(rows[i]);
       if (values.length === 0 || values.every(v => !v || v.trim() === '')) {
         continue; // Skip empty rows
       }
@@ -81,7 +115,8 @@ export class SourcingService {
         candidate[normalizedHeader] = value;
       });
 
-      if (candidate.name || candidate.email || candidate.full_name) {
+      // Check if we have at least a candidate name
+      if (candidate.candidate || candidate.name || candidate.email || candidate.full_name) {
         candidates.push(candidate);
       }
     }
@@ -160,29 +195,79 @@ export class SourcingService {
     for (const data of candidatesData) {
       try {
         // Map CSV columns to candidate fields
-        const name = data.name || data.full_name || data.candidate_name || '';
+        // Handle normalized headers from parseCsvData (lowercase, underscores, no special chars)
+        const name = data.candidate || data.name || data.full_name || data.candidate_name || '';
         const email = data.email || data.email_address || '';
         const phone = data.phone || data.phone_number || '';
-        const linkedin = data.linkedin || data.linkedin_url || '';
+        const linkedin = data.linkedin_profile || data.linkedin || data.linkedin_url || '';
         const location = data.location || data.city || '';
         const currentRole = data.current_role || data.position || data.title || '';
         const currentCompany = data.company || data.current_company || '';
-        const experience = data.experience ? parseInt(data.experience) : undefined;
-        const matchScore = data.match_score || data.score ? parseInt(data.match_score || data.score) : undefined;
+        
+        // Parse experience - could be "5 years" or just "5"
+        let experience: number | undefined;
+        if (data.experience) {
+          const expStr = String(data.experience).toLowerCase();
+          const yearsMatch = expStr.match(/(\d+)/);
+          experience = yearsMatch ? parseInt(yearsMatch[1]) : undefined;
+        }
+        
+        // Parse scores
+        const technicalFitScore = data.technical_fit_score || data.technicalfitscore;
+        const culturalFitScore = data.cultural_fit_score || data.culturalfitscore || data.cultural_fir_score; // Handle typo
+        const averageTotalFit = data.average_total_fit || data.averagetotalfit;
+        
+        // Use average total fit as matchScore, or calculate from individual scores
+        let matchScore: number | undefined;
+        if (averageTotalFit) {
+          const score = parseFloat(String(averageTotalFit));
+          matchScore = isNaN(score) ? undefined : Math.round(score);
+        } else if (technicalFitScore && culturalFitScore) {
+          const tech = parseFloat(String(technicalFitScore));
+          const cult = parseFloat(String(culturalFitScore));
+          if (!isNaN(tech) && !isNaN(cult)) {
+            matchScore = Math.round((tech + cult) / 2);
+          }
+        }
+        
         const source = data.source || 'SOURCED';
+        
+        // Store additional data in scores and aiInsights
+        const scores: any = {};
+        if (technicalFitScore) {
+          const tech = parseFloat(String(technicalFitScore));
+          if (!isNaN(tech)) scores.technical = Math.round(tech);
+        }
+        if (culturalFitScore) {
+          const cult = parseFloat(String(culturalFitScore));
+          if (!isNaN(cult)) scores.cultural = Math.round(cult);
+        }
+        
+        const aiInsights: any = {};
+        if (data.self_description || data.selfdescription) {
+          aiInsights.description = data.self_description || data.selfdescription;
+        }
+        if (data.fit_evaluation || data.fitevaluation) {
+          aiInsights.fitEvaluation = data.fit_evaluation || data.fitevaluation;
+        }
 
-        // Skip if no name or email
-        if (!name && !email) {
+        // Skip if no candidate name
+        if (!name) {
           skipped++;
           continue;
         }
+        
+        // Generate fallback email if not provided
+        const candidateEmail = email || `${name.toLowerCase().replace(/\s+/g, '.')}@sourced.com`;
 
-        // Check if candidate already exists
+        // Check if candidate already exists (by email or name + linkedin)
         const existing = await prisma.candidate.findFirst({
           where: {
-            email: email || undefined,
-            jobId,
-            consultancyId
+            OR: [
+              { email: candidateEmail, jobId, consultancyId },
+              ...(linkedin ? [{ linkedin, jobId, consultancyId }] : []),
+              ...(name ? [{ name, jobId, consultancyId }] : [])
+            ]
           }
         });
 
@@ -191,11 +276,17 @@ export class SourcingService {
           continue;
         }
 
+        // Parse technical skills
+        const technicalSkills = data.technical_skills || data.technicalskills || '';
+        const skillsArray = technicalSkills 
+          ? technicalSkills.split(',').map((s: string) => s.trim()).filter((s: string) => s.length > 0)
+          : [];
+
         // Create candidate
         const candidate = await prisma.candidate.create({
           data: {
             name,
-            email: email || `${name.toLowerCase().replace(/\s+/g, '.')}@sourced.com`, // Fallback email
+            email: candidateEmail,
             phone: phone || undefined,
             linkedin: linkedin || undefined,
             location: location || undefined,
@@ -205,9 +296,20 @@ export class SourcingService {
             matchScore: matchScore || undefined,
             source: source || 'SOURCED',
             pipelineStage: 'NEW',
+            scores: Object.keys(scores).length > 0 ? scores : undefined,
+            aiInsights: Object.keys(aiInsights).length > 0 ? aiInsights : undefined,
             consultancyId,
             recruiterId,
-            jobId
+            jobId,
+            ...(skillsArray.length > 0 && {
+              skills: {
+                create: skillsArray.map((skillName: string) => ({
+                  name: skillName,
+                  level: 50, // Default level
+                  category: 'TECHNICAL'
+                }))
+              }
+            })
           },
           include: {
             skills: true,
@@ -325,20 +427,20 @@ export class SourcingService {
       attempts++;
 
       try {
-        console.log(`Polling sheet for job ${jobId} (attempt ${attempts}/${maxAttempts})`);
+        console.log(`[POLLING] Job ${jobId} - Attempt ${attempts}/${maxAttempts}`);
         const candidates = await this.fetchCandidatesFromSheet(sheetsUrl);
+        console.log(`[POLLING] Job ${jobId} - Found ${candidates.length} candidates in sheet`);
 
-        // Only process if we have new candidates
-        if (candidates.length > lastCandidateCount) {
-          const newCandidates = candidates.slice(lastCandidateCount);
+        // Process all candidates (check for duplicates in createCandidatesFromSheetData)
+        if (candidates.length > 0) {
           const result = await this.createCandidatesFromSheetData(
             jobId,
             consultancyId,
             recruiterId,
-            newCandidates
+            candidates
           );
 
-          console.log(`Created ${result.created} candidates, skipped ${result.skipped} for job ${jobId}`);
+          console.log(`[POLLING] Job ${jobId} - Created ${result.created} candidates, skipped ${result.skipped}`);
           lastCandidateCount = candidates.length;
 
           // Recalculate job step
@@ -385,6 +487,82 @@ export class SourcingService {
   }
 
   /**
+   * Resume polling for a job that already has a spreadsheet ID
+   */
+  async resumePollingForJob(
+    jobId: string,
+    consultancyId: string,
+    recruiterId: string
+  ) {
+    try {
+      const job = await prisma.job.findUnique({
+        where: { id: jobId },
+        select: { spreadsheetId: true }
+      });
+
+      if (!job?.spreadsheetId) {
+        console.log(`No spreadsheet ID found for job ${jobId}, cannot resume polling`);
+        return false;
+      }
+
+      const sheetsUrl = `https://docs.google.com/spreadsheets/d/${job.spreadsheetId}/edit`;
+      console.log(`Resuming polling for job ${jobId} with spreadsheet ID: ${job.spreadsheetId}`);
+      
+      this.pollSheetForCandidates(jobId, sheetsUrl, consultancyId, recruiterId);
+      return true;
+    } catch (error: any) {
+      console.error(`Error resuming polling for job ${jobId}:`, error.message);
+      return false;
+    }
+  }
+
+  /**
+   * Manually fetch and store candidates from Google Sheets for a job
+   */
+  async fetchAndStoreCandidates(
+    jobId: string,
+    consultancyId: string,
+    recruiterId: string
+  ) {
+    try {
+      const job = await prisma.job.findUnique({
+        where: { id: jobId },
+        select: { spreadsheetId: true }
+      });
+
+      if (!job?.spreadsheetId) {
+        throw new Error(`No spreadsheet ID found for job ${jobId}`);
+      }
+
+      const sheetsUrl = `https://docs.google.com/spreadsheets/d/${job.spreadsheetId}/edit`;
+      console.log(`[FETCH] Fetching candidates from sheet for job ${jobId}: ${sheetsUrl}`);
+      const candidates = await this.fetchCandidatesFromSheet(sheetsUrl);
+      console.log(`[FETCH] Found ${candidates.length} candidates in sheet`);
+
+      if (candidates.length === 0) {
+        console.log(`[FETCH] No candidates found in sheet for job ${jobId}`);
+        return { created: 0, skipped: 0, message: 'No candidates found in sheet' };
+      }
+
+      const result = await this.createCandidatesFromSheetData(
+        jobId,
+        consultancyId,
+        recruiterId,
+        candidates
+      );
+
+      // Recalculate job step
+      const { recalculateJobStep } = await import('../controllers/candidate.controller');
+      await recalculateJobStep(jobId, consultancyId);
+
+      return result;
+    } catch (error: any) {
+      console.error(`Error fetching and storing candidates for job ${jobId}:`, error.message);
+      throw error;
+    }
+  }
+
+  /**
    * Trigger candidate sourcing via webhook and start polling
    */
   async triggerSourcingWebhook(
@@ -405,18 +583,54 @@ export class SourcingService {
         timeout: 30000 // 30 second timeout
       });
 
-      // Extract Google Sheets URL from response
-      const sheetsUrl = response.data?.sheetsUrl || response.data?.sheetUrl || response.data?.url || response.data?.googleSheetsUrl;
+      // Extract spreadsheet ID from response
+      const spreadsheetId = response.data?.spreadsheetId || response.data?.spreadsheet_id;
+      const sheetsUrl = response.data?.spreadsheetUrl || response.data?.sheetsUrl || response.data?.sheetUrl || response.data?.url || response.data?.googleSheetsUrl;
       
-      if (sheetsUrl) {
+      if (spreadsheetId) {
+        console.log(`Received spreadsheet ID for job ${jobId}: ${spreadsheetId}`);
+        
+        // Save spreadsheet ID to job in database
+        try {
+          await prisma.job.update({
+            where: { id: jobId },
+            data: { spreadsheetId }
+          });
+          console.log(`Saved spreadsheet ID to job ${jobId}`);
+        } catch (error: any) {
+          console.error(`Failed to save spreadsheet ID to job ${jobId}:`, error.message);
+        }
+        
+        // Use spreadsheet ID to construct URL if not provided
+        const finalSheetsUrl = sheetsUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
+        
+        // Start polling the sheet
+        this.pollSheetForCandidates(jobId, finalSheetsUrl, consultancyId, recruiterId);
+        
+        return { ...response.data, spreadsheetId, sheetsUrl: finalSheetsUrl };
+      } else if (sheetsUrl) {
         console.log(`Received Google Sheets URL for job ${jobId}: ${sheetsUrl}`);
+        
+        // Extract spreadsheet ID from URL
+        const extractedId = this.extractSheetId(sheetsUrl);
+        if (extractedId) {
+          try {
+            await prisma.job.update({
+              where: { id: jobId },
+              data: { spreadsheetId: extractedId }
+            });
+            console.log(`Extracted and saved spreadsheet ID to job ${jobId}: ${extractedId}`);
+          } catch (error: any) {
+            console.error(`Failed to save extracted spreadsheet ID to job ${jobId}:`, error.message);
+          }
+        }
         
         // Start polling the sheet
         this.pollSheetForCandidates(jobId, sheetsUrl, consultancyId, recruiterId);
         
         return { ...response.data, sheetsUrl };
       } else {
-        console.warn(`No Google Sheets URL in webhook response for job ${jobId}`);
+        console.warn(`No spreadsheet ID or Google Sheets URL in webhook response for job ${jobId}`);
         return response.data;
       }
     } catch (error: any) {

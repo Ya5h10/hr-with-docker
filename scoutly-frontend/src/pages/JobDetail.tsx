@@ -46,6 +46,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { candidateService } from '@/services/candidateService';
+import axios from 'axios';
 
 const PIPELINE_STAGE_LABELS: Record<CandidatePipelineStage, string> = {
   NEW: 'New Applicants',
@@ -292,7 +293,6 @@ const JobDetail: React.FC = () => {
   const [candidateAutomation, setCandidateAutomation] = useState({ enabled: false, threshold: 80 });
   const [aiCallAutomation, setAiCallAutomation] = useState({ enabled: false, threshold: 85 });
   const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
-  const [isLinkedInCampaignStarted, setIsLinkedInCampaignStarted] = useState(false);
   const autoMovedCandidateIdsRef = useRef<Set<string>>(new Set());
   const autoMovedCallIdsRef = useRef<Set<string>>(new Set());
 
@@ -337,6 +337,31 @@ const JobDetail: React.FC = () => {
       return failureCount < 2;
     },
     refetchOnWindowFocus: false,
+  });
+
+  // Get spreadsheet ID and campaign status from job data
+  const spreadsheetId = data?.job?.spreadsheet_id || null;
+  const isLinkedInCampaignStarted = Boolean(spreadsheetId) || (data?.job?.source_method === 'PLATFORM' || data?.job?.source_method === 'LINKEDIN');
+
+  // Poll to fetch new candidates from Google Sheets every 30 seconds if spreadsheet ID exists
+  const { refetch: refetchCandidates } = useQuery({
+    queryKey: ['fetch-candidates', id, spreadsheetId],
+    queryFn: async () => {
+      if (!id || !spreadsheetId) {
+        return null;
+      }
+      try {
+        await jobService.fetchCandidatesFromSheet(id);
+        // Invalidate candidates query to refresh the list
+        queryClient.invalidateQueries({ queryKey: ['job-workflow', id] });
+      } catch (error) {
+        console.error('Error fetching candidates from sheet:', error);
+      }
+      return null;
+    },
+    enabled: Boolean(id && spreadsheetId),
+    refetchInterval: 30000, // Poll every 30 seconds
+    refetchOnWindowFocus: true,
   });
 
   // Handle errors separately (React Query v5 doesn't support onError in useQuery)
@@ -855,7 +880,11 @@ const JobDetail: React.FC = () => {
                 onEnableAISourcing={enableAISourcing}
                 isEnablingAISourcing={isEnablingAISourcing}
                 isLinkedInCampaignStarted={isLinkedInCampaignStarted}
-                onStartLinkedInCampaign={() => setIsLinkedInCampaignStarted(true)}
+                onStartLinkedInCampaign={() => {
+                  // Campaign started state is now derived from job data
+                  // Just refresh the workflow to get updated spreadsheetId
+                  queryClient.invalidateQueries({ queryKey: ['job-workflow', id] });
+                }}
               />
               {jobSourceMethod === 'PLATFORM' && (
                 <SourcingUpsellCard
@@ -1039,6 +1068,11 @@ const SourceSection = ({
           onViewScrapedCandidates={onViewScrapedCandidates}
           isStarted={isLinkedInCampaignStarted}
           onStartCampaign={onStartLinkedInCampaign}
+          onSpreadsheetIdReceived={() => {
+            // Spreadsheet ID is now saved to database by backend
+            // Refresh workflow to get updated job data with spreadsheetId
+            queryClient.invalidateQueries({ queryKey: ['job-workflow', id] });
+          }}
         />
       )}
     </div>
@@ -1052,6 +1086,7 @@ const PlatformCampaignCard = ({
   onViewScrapedCandidates,
   isStarted = false,
   onStartCampaign,
+  onSpreadsheetIdReceived,
 }: {
   job: JobWorkflowResponse['job'];
   summary: JobWorkflowResponse['summary'];
@@ -1059,6 +1094,7 @@ const PlatformCampaignCard = ({
   onViewScrapedCandidates?: () => void;
   isStarted?: boolean;
   onStartCampaign?: () => void;
+  onSpreadsheetIdReceived?: () => void;
 }) => {
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>(['linkedin']);
   const [isStarting, setIsStarting] = useState(false);
@@ -1127,15 +1163,57 @@ const PlatformCampaignCard = ({
       queryClient.invalidateQueries({ queryKey: ['job-workflow', job.id] });
       queryClient.invalidateQueries({ queryKey: ['jobs'] });
 
+      // Send jobDescription to webhook and capture spreadsheet ID
+      try {
+        const webhookResponse = await axios.post(
+          'https://n8n.thescriptly.com/webhook-test/fd1f6c65-7e98-4661-a8b5-642aa6bff00b',
+          {
+            jobDescription: campaignForm.jobDescription,
+          },
+          {
+            headers: {
+              'Content-Type': 'application/json',
+            },
+          }
+        );
+
+        // Extract spreadsheet ID from response - handle the actual response structure
+        const responseData = webhookResponse.data;
+        const spreadsheetId =
+          responseData?.spreadsheetId ||
+          responseData?.spreadsheet_id ||
+          responseData?.sheetId ||
+          responseData?.sheet_id ||
+          responseData?.id;
+
+        if (spreadsheetId) {
+          // Backend will save the spreadsheetId when source method is updated
+          // Just refresh to get updated job data
+          if (onSpreadsheetIdReceived) {
+            onSpreadsheetIdReceived();
+          }
+          toast({
+            title: 'Spreadsheet received',
+            description: 'Candidates will be fetched automatically from Google Sheets...',
+          });
+        } else {
+          console.warn('No spreadsheet ID in webhook response:', responseData);
+        }
+      } catch (webhookError: any) {
+        // Log webhook error but don't fail the campaign start
+        console.error('Error sending jobDescription to webhook:', webhookError);
+        console.error('Webhook error response:', webhookError?.response?.data);
+      }
+
+      // Call the callback to update UI state (mark campaign as started)
+      if (onStartCampaign) {
+        onStartCampaign();
+      }
+
       toast({
         title: 'Campaign started successfully',
         description: `Your job has been posted on ${selectedPlatforms.map(p => availablePlatforms.find(ap => ap.value === p)?.label).join(', ')}. We'll start sourcing candidates automatically.`,
       });
-
-      // Call the callback to update UI state
-      if (onStartCampaign) {
-        onStartCampaign();
-      }
     } catch (error: any) {
       console.error('Error starting campaign:', error);
       toast({

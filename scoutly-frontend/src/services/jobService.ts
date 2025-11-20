@@ -77,6 +77,7 @@ class JobService {
       current_step: payload.currentStep ?? undefined,
       workflow_progress: payload.workflowProgress ?? undefined,
       pipeline_summary: pipelineSummary,
+      spreadsheet_id: payload.spreadsheetId ?? undefined,
     };
   }
 
@@ -441,6 +442,16 @@ class JobService {
       },
     });
     return response.data.events;
+  }
+
+  /**
+   * Fetch candidates from Google Sheets for a job
+   */
+  async fetchCandidatesFromSheet(jobId: string): Promise<{ created: number; skipped: number; message?: string }> {
+    const response = await api.post<{ created: number; skipped: number; message?: string }>(
+      `/jobs/${jobId}/fetch-candidates`
+    );
+    return response.data;
   }
 }
 

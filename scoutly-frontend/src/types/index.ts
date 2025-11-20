@@ -259,6 +259,7 @@ export interface Job {
   current_step?: JobWorkflowStep;
   workflow_progress?: number;
   pipeline_summary?: Record<string, number>;
+  spreadsheet_id?: string;
 }
 
 export interface AvailabilitySlot {

@@ -423,6 +423,7 @@ model Job {
   createdBy         User            @relation(fields: [createdById], references: [id])
   sourceMethod      SourceMethod?   @map("source_method")
   currentStep       JobWorkflowStep @default(SOURCE) @map("current_step")
+  spreadsheetId     String?         @map("spreadsheet_id")
   
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt

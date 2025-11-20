@@ -11,7 +11,8 @@ import {
   publishJob,
   unpublishJob,
   updateJobSourceMethod,
-  getJobStats
+  getJobStats,
+  fetchCandidatesFromSheet
 } from '../controllers/job.controller';
 import { authenticate, hasPermission } from '../middleware/auth';
 
@@ -67,6 +68,9 @@ router.patch(
   [body('sourceMethod').notEmpty()],
   updateJobSourceMethod
 );
+
+// Fetch candidates from Google Sheets
+router.post('/:id/fetch-candidates', hasPermission(['JOB_EDIT']), fetchCandidatesFromSheet);
 
 export default router;
 

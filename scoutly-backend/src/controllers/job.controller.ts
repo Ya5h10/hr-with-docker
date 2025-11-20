@@ -931,6 +931,44 @@ export const updateJob = async (req: AuthRequest, res: Response) => {
   }
 };
 
+// Fetch and store candidates from Google Sheets
+export const fetchCandidatesFromSheet = async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    // Verify job belongs to consultancy
+    const job = await prisma.job.findFirst({
+      where: {
+        id,
+        consultancyId: req.user!.consultancyId
+      }
+    });
+
+    if (!job) {
+      return res.status(404).json({ error: 'Job not found' });
+    }
+
+    if (!job.spreadsheetId) {
+      return res.status(400).json({ error: 'No spreadsheet ID found for this job' });
+    }
+
+    // Fetch and store candidates
+    const result = await sourcingService.fetchAndStoreCandidates(
+      id,
+      req.user!.consultancyId,
+      req.user!.id
+    );
+
+    res.json({
+      success: true,
+      ...result
+    });
+  } catch (error: any) {
+    console.error('Fetch candidates from sheet error:', error);
+    res.status(500).json({ error: error.message || 'Failed to fetch candidates from sheet' });
+  }
+};
+
 export const updateJobSourceMethod = async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
