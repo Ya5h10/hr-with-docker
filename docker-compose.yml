@@ -1,0 +1,119 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: scoutly-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: scoutly
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - scoutly-network
+
+  # Backend API
+  backend:
+    build:
+      context: ./scoutly-backend
+      dockerfile: Dockerfile
+      args:
+        DATABASE_URL: "postgresql://dummy:dummy@localhost:5432/dummy"
+    container_name: scoutly-backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      DATABASE_URL: postgresql://postgres:postgres123@postgres:5432/scoutly
+      JWT_SECRET: ${JWT_SECRET:-your-super-secret-jwt-key-change-this-in-production-min-32-chars}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-your-super-secret-refresh-key-change-this-in-production-min-32-chars}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
+      CORS_ORIGIN: http://localhost:5173,http://localhost:3001,http://localhost
+      
+      # OpenAI Configuration
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4-turbo-preview}
+      OPENAI_EMBEDDING_MODEL: ${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}
+      
+      # Optional: Email Service (SendGrid or Resend)
+      SENDGRID_API_KEY: ${SENDGRID_API_KEY}
+      RESEND_API_KEY: ${RESEND_API_KEY}
+      EMAIL_FROM: ${EMAIL_FROM:-noreply@scoutly.com}
+      
+      # Optional: Vapi AI Calling
+      VAPI_API_KEY: ${VAPI_API_KEY}
+      VAPI_PHONE_NUMBER: ${VAPI_PHONE_NUMBER}
+      
+      # Optional: GitHub Token for sourcing
+      GITHUB_TOKEN: ${GITHUB_TOKEN}
+      
+      # Optional: Razorpay for payments
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET}
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./scoutly-backend/uploads:/app/uploads
+      - ./scoutly-backend/src:/app/src
+    networks:
+      - scoutly-network
+    command: sh -c "npx prisma migrate deploy && npm run dev"
+
+  # Frontend Application
+  frontend:
+    build:
+      context: ./scoutly-frontend
+      dockerfile: Dockerfile
+    container_name: scoutly-frontend
+    restart: unless-stopped
+    environment:
+      VITE_API_URL: http://localhost:3000/api
+      VITE_SOCKET_URL: http://localhost:3000
+    ports:
+      - "3001:80"
+    depends_on:
+      - backend
+    networks:
+      - scoutly-network
+
+  # Redis (Optional - for caching and sessions)
+  redis:
+    image: redis:7-alpine
+    container_name: scoutly-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - scoutly-network
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  scoutly-network:
+    driver: bridge
+

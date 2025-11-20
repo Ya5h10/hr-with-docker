@@ -1,0 +1,868 @@
+// Scoutly Backend - Complete Database Schema
+// Supports all 15 phases of the frontend
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// PHASE 1-2: Authentication & RBAC
+// ============================================
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  RECRUITER
+  TEAM_MEMBER
+  VIEWER
+  CLIENT
+}
+
+model User {
+  id            String   @id @default(uuid())
+  email         String   @unique
+  password      String
+  name          String
+  role          UserRole @default(RECRUITER)
+  avatar        String?
+  phone         String?
+  consultancyId String
+  consultancy   Consultancy @relation(fields: [consultancyId], references: [id])
+  
+  isActive      Boolean  @default(true)
+  isVerified    Boolean  @default(false)
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  lastLoginAt   DateTime?
+  
+  // Relations
+  refreshTokens     RefreshToken[]
+  candidates        Candidate[]
+  jobs              Job[]
+  campaigns         Campaign[]
+  aiCalls           AICall[]
+  interviews        Interview[]
+  messages          Message[]
+  notes             Note[]
+  activities        Activity[]
+  availabilitySlots AvailabilitySlot[]
+  
+  @@map("users")
+}
+
+model Consultancy {
+  id          String   @id @default(uuid())
+  name        String
+  domain      String?  @unique
+  logo        String?
+  
+  // Settings
+  settings    Json?
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  // Relations
+  users       User[]
+  candidates  Candidate[]
+  jobs        Job[]
+  
+  @@map("consultancies")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  
+  @@map("refresh_tokens")
+}
+
+// ============================================
+// PHASE 2-4: Candidates
+// ============================================
+
+enum CandidateStage {
+  NEW
+  SCREENING
+  INTERVIEW
+  TECHNICAL
+  OFFER
+  HIRED
+  REJECTED
+}
+
+enum CandidateStatus {
+  ACTIVE
+  PASSIVE
+  PLACED
+  REJECTED
+  ARCHIVED
+}
+
+enum CandidatePipelineStage {
+  NEW
+  SCORED
+  AI_SCHEDULED
+  AI_COMPLETED
+  INTERVIEW_SCHEDULED
+  INTERVIEW_COMPLETED
+  OFFER
+  HIRED
+  REJECTED
+}
+
+model Candidate {
+  id              String          @id @default(uuid())
+  email           String
+  name            String
+  phone           String?
+  avatar          String?
+  
+  // Basic Info
+  currentRole     String?
+  currentCompany  String?
+  location        String?
+  experience      Int?            // years
+  
+  // Status
+  stage           CandidateStage  @default(NEW)
+  status          CandidateStatus @default(ACTIVE)
+  matchScore      Int?            @default(0)
+  
+  // Detailed Info
+  resume          String?
+  linkedin        String?
+  github          String?
+  portfolio       String?
+  
+  // Scores (JSON for flexibility)
+  scores          Json?           // {technical, cultural, experience, communication}
+  aiInsights      Json?           // {strengths, concerns, recommendations}
+  
+  // Compensation
+  salaryExpectation Int?
+  noticePeriod    String?
+  
+  // Metadata
+  source          String?
+  tags            String[]
+  
+  consultancyId   String
+  consultancy     Consultancy     @relation(fields: [consultancyId], references: [id])
+  recruiterId     String
+  recruiter       User            @relation(fields: [recruiterId], references: [id])
+  jobId           String          @map("job_id")
+  job             Job             @relation(fields: [jobId], references: [id])
+  
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  pipelineStage   CandidatePipelineStage @default(NEW) @map("candidate_stage")
+  scrapedConfidence ConfidenceLevel? @map("scraped_confidence")
+  scrapedConfidenceScore Int?        @map("scraped_confidence_score")
+  
+  // Relations
+  skills          Skill[]
+  experiences     Experience[]
+  educations      Education[]
+  certifications  Certification[]
+  languages       Language[]
+  documents       Document[]
+  notes           Note[]
+  activities      Activity[]
+  applications    Application[]
+  interviews      Interview[]
+  aiCalls         AICall[]
+  messages        Message[]
+  shortlists      Shortlist[]
+  campaignRecipients CampaignRecipient[]
+  availabilitySlots AvailabilitySlot[]
+  
+  @@unique([email, consultancyId])
+  @@index([jobId])
+  @@index([pipelineStage])
+  @@map("candidates")
+}
+
+model Skill {
+  id           String    @id @default(uuid())
+  name         String
+  level        Int       // 0-100
+  yearsExp     Int?
+  category     String?   // technical, soft, domain, tools, languages
+  endorsed     Boolean   @default(false)
+  
+  candidateId  String
+  candidate    Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  
+  @@map("skills")
+}
+
+model Experience {
+  id           String    @id @default(uuid())
+  company      String
+  title        String
+  location     String?
+  startDate    DateTime
+  endDate      DateTime?
+  isCurrent    Boolean   @default(false)
+  description  String?
+  achievements String[]
+  
+  candidateId  String
+  candidate    Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  
+  @@map("experiences")
+}
+
+model Education {
+  id           String    @id @default(uuid())
+  institution  String
+  degree       String
+  field        String?
+  startDate    DateTime?
+  endDate      DateTime?
+  grade        String?
+  
+  candidateId  String
+  candidate    Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  
+  @@map("educations")
+}
+
+model Certification {
+  id           String    @id @default(uuid())
+  name         String
+  issuer       String
+  issueDate    DateTime?
+  expiryDate   DateTime?
+  credentialUrl String?
+  
+  candidateId  String
+  candidate    Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  
+  @@map("certifications")
+}
+
+model Language {
+  id           String    @id @default(uuid())
+  name         String
+  proficiency  String    // basic, conversational, professional, native
+  
+  candidateId  String
+  candidate    Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  
+  @@map("languages")
+}
+
+model Document {
+  id           String    @id @default(uuid())
+  name         String
+  type         String    // resume, cover_letter, certificate, other
+  url          String
+  size         Int
+  
+  candidateId  String
+  candidate    Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  
+  uploadedAt   DateTime  @default(now())
+  
+  @@map("documents")
+}
+
+model Note {
+  id           String    @id @default(uuid())
+  content      String
+  isPinned     Boolean   @default(false)
+  
+  candidateId  String
+  candidate    Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User      @relation(fields: [userId], references: [id])
+  
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  
+  @@map("notes")
+}
+
+model Activity {
+  id           String    @id @default(uuid())
+  type         String    // note, email, call, interview, status_change
+  title        String
+  description  String?
+  metadata     Json?
+  
+  candidateId  String
+  candidate    Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User      @relation(fields: [userId], references: [id])
+  
+  createdAt    DateTime  @default(now())
+  
+  @@map("activities")
+}
+
+// ============================================
+// PHASE 6: Jobs
+// ============================================
+
+enum JobStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+  PAUSED
+}
+
+enum JobType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  INTERNSHIP
+  TEMPORARY
+}
+
+enum ExperienceLevel {
+  ENTRY
+  MID
+  SENIOR
+  LEAD
+  EXECUTIVE
+}
+
+enum WorkLocation {
+  REMOTE
+  ONSITE
+  HYBRID
+}
+
+enum SourceMethod {
+  LINKEDIN
+  SOURCING
+}
+
+enum JobWorkflowStep {
+  SOURCE
+  CANDIDATES
+  AI_CALLS
+  INTERVIEWS
+  OFFER
+}
+
+enum AvailabilityType {
+  AI_CALL
+  INTERVIEW
+}
+
+enum AvailabilityStatus {
+  AVAILABLE
+  HELD
+  BOOKED
+  CANCELLED
+}
+
+enum ConfidenceLevel {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum AICategoryRating {
+  EXCELLENT
+  STRONG
+  AVERAGE
+  IMPROVEMENT
+}
+
+model Job {
+  id                String          @id @default(uuid())
+  title             String
+  description       String
+  department        String?
+  location          String
+  workLocation      WorkLocation
+  type              JobType
+  experienceLevel   ExperienceLevel
+  
+  // Compensation
+  salaryMin         Int?
+  salaryMax         Int?
+  currency          String          @default("USD")
+  
+  // Requirements
+  requiredSkills    String[]
+  preferredSkills   String[]
+  yearsExperience   Int?
+  education         String?
+  
+  // Details
+  responsibilities  String[]
+  benefits          String[]
+  tags              String[]
+  
+  // Status
+  status            JobStatus       @default(DRAFT)
+  positionsAvailable Int            @default(1)
+  
+  // Metadata
+  jobBoardUrl       String?
+  applicationDeadline DateTime?
+  
+  consultancyId     String
+  consultancy       Consultancy     @relation(fields: [consultancyId], references: [id])
+  createdById       String
+  createdBy         User            @relation(fields: [createdById], references: [id])
+  sourceMethod      SourceMethod?   @map("source_method")
+  currentStep       JobWorkflowStep @default(SOURCE) @map("current_step")
+  
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  publishedAt       DateTime?
+  
+  // Relations
+  applications      Application[]
+  interviews        Interview[]
+  campaigns         Campaign[]
+  shortlists        Shortlist[]
+  candidates        Candidate[]
+  aiCalls           AICall[]
+  messages          Message[]
+  availabilitySlots AvailabilitySlot[]
+  
+  @@map("jobs")
+}
+
+model Application {
+  id           String    @id @default(uuid())
+  
+  candidateId  String
+  candidate    Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  jobId        String
+  job          Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  
+  appliedAt    DateTime  @default(now())
+  
+  @@unique([candidateId, jobId])
+  @@map("applications")
+}
+
+// ============================================
+// PHASE 7: Client Portal
+// ============================================
+
+enum FeedbackDecision {
+  APPROVED
+  REJECTED
+  MAYBE
+  PENDING
+}
+
+model Shortlist {
+  id           String    @id @default(uuid())
+  
+  candidateId  String
+  candidate    Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  jobId        String
+  job          Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  
+  recruiterNotes String?
+  status       String    @default("NEW")
+  
+  createdAt    DateTime  @default(now())
+  
+  // Relations
+  feedbacks    ClientFeedback[]
+  
+  @@unique([candidateId, jobId])
+  @@map("shortlists")
+}
+
+model ClientFeedback {
+  id           String           @id @default(uuid())
+  
+  shortlistId  String
+  shortlist    Shortlist        @relation(fields: [shortlistId], references: [id], onDelete: Cascade)
+  
+  decision     FeedbackDecision
+  rating       Int?             // 1-5
+  strengths    String[]
+  concerns     String[]
+  comments     String
+  interviewNotes String?
+  wouldHire    Boolean          @default(false)
+  
+  createdAt    DateTime         @default(now())
+  
+  @@map("client_feedbacks")
+}
+
+// ============================================
+// PHASE 8: Campaigns
+// ============================================
+
+enum CampaignType {
+  EMAIL
+  SMS
+  LINKEDIN
+  WHATSAPP
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  RUNNING
+  PAUSED
+  COMPLETED
+  CANCELLED
+}
+
+model Campaign {
+  id           String         @id @default(uuid())
+  name         String
+  type         CampaignType
+  status       CampaignStatus @default(DRAFT)
+  
+  subject      String?
+  content      String
+  
+  jobId        String?
+  job          Job?           @relation(fields: [jobId], references: [id])
+  
+  scheduledAt  DateTime?
+  startedAt    DateTime?
+  completedAt  DateTime?
+  
+  createdById  String
+  createdBy    User           @relation(fields: [createdById], references: [id])
+  
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  
+  // Relations
+  recipients   CampaignRecipient[]
+  
+  @@map("campaigns")
+}
+
+enum RecipientStatus {
+  PENDING
+  SENT
+  DELIVERED
+  OPENED
+  CLICKED
+  REPLIED
+  BOUNCED
+  FAILED
+}
+
+model CampaignRecipient {
+  id           String          @id @default(uuid())
+  
+  campaignId   String
+  campaign     Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  candidateId  String
+  candidate    Candidate       @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  
+  status       RecipientStatus @default(PENDING)
+  openCount    Int             @default(0)
+  clickCount   Int             @default(0)
+  
+  sentAt       DateTime?
+  deliveredAt  DateTime?
+  openedAt     DateTime?
+  
+  @@map("campaign_recipients")
+}
+
+// ============================================
+// PHASE 9: AI Calls
+// ============================================
+
+enum CallStatus {
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+  CANCELLED
+  NO_ANSWER
+}
+
+enum CallPurpose {
+  SCREENING
+  SOURCING
+  INTERVIEW
+  FOLLOW_UP
+  OFFER
+  CUSTOM
+}
+
+model AICall {
+  id           String      @id @default(uuid())
+  
+  jobId        String      @map("job_id")
+  job          Job         @relation(fields: [jobId], references: [id])
+  candidateId  String
+  candidate    Candidate   @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  
+  status       CallStatus
+  purpose      CallPurpose
+  duration     Int?        // seconds
+  
+  // Vapi Integration
+  vapiCallId   String?     @unique @map("vapi_call_id")
+  recordingUrl String?     @map("recording_url")
+  
+  // AI Analysis
+  aiScore      Int?        // 0-100
+  sentiment    String?     // positive, neutral, negative, mixed
+  transcript   Json?
+  keyPoints    String[]
+  
+  // Scoring
+  communicationScore Int?
+  technicalScore     Int?
+  enthusiasmScore    Int?
+  
+  scheduledAt  DateTime?
+  startedAt    DateTime?
+  completedAt  DateTime?
+  
+  createdById  String
+  createdBy    User        @relation(fields: [createdById], references: [id])
+  
+  createdAt    DateTime    @default(now())
+  bookingToken String?     @unique @map("booking_token")
+  rescheduleToken String?  @unique @map("reschedule_token")
+  candidateConfirmedAt DateTime? @map("candidate_confirmed_at")
+  notificationEmailSentAt DateTime? @map("notification_email_sent_at")
+  availabilitySlots AvailabilitySlot[]
+  categoricalRatings Json? @map("categorical_ratings")
+  
+  @@map("ai_calls")
+  @@index([jobId])
+  @@index([vapiCallId])
+  @@index([status])
+}
+
+// ============================================
+// PHASE 10: Interviews
+// ============================================
+
+enum InterviewStatus {
+  SCHEDULED
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+  RESCHEDULED
+}
+
+enum InterviewType {
+  PHONE_SCREEN
+  VIDEO
+  ONSITE
+  TECHNICAL
+  BEHAVIORAL
+  PANEL
+  FINAL
+  CULTURE_FIT
+}
+
+model Interview {
+  id           String          @id @default(uuid())
+  
+  candidateId  String
+  candidate    Candidate       @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  jobId        String
+  job          Job             @relation(fields: [jobId], references: [id])
+  
+  type         InterviewType
+  status       InterviewStatus @default(SCHEDULED)
+  
+  scheduledAt  DateTime?
+  duration     Int             // minutes
+  location     String?
+  meetingLink  String?
+  
+  // Feedback
+  rating       Float?
+  decision     String?         // strong_yes, yes, maybe, no, strong_no
+  feedback     Json?
+  
+  createdById  String
+  createdBy    User            @relation(fields: [createdById], references: [id])
+  
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  bookingToken String?         @unique @map("booking_token")
+  rescheduleToken String?      @unique @map("reschedule_token")
+  candidateConfirmedAt DateTime? @map("candidate_confirmed_at")
+  notificationEmailSentAt DateTime? @map("notification_email_sent_at")
+  availabilitySlots AvailabilitySlot[]
+  
+  @@map("interviews")
+}
+
+// ============================================
+// PHASE 11: Communications
+// ============================================
+
+enum MessageType {
+  EMAIL
+  SMS
+  WHATSAPP
+}
+
+enum MessageStatus {
+  DRAFT
+  SCHEDULED
+  SENDING
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  BOUNCED
+}
+
+enum MessageDirection {
+  INBOUND
+  OUTBOUND
+}
+
+model Message {
+  id           String           @id @default(uuid())
+  
+  type         MessageType
+  direction    MessageDirection
+  status       MessageStatus    @default(DRAFT)
+  
+  // Content
+  subject      String?
+  body         String
+  
+  // Participants
+  from         String
+  to           String
+  
+  candidateId  String?
+  candidate    Candidate?       @relation(fields: [candidateId], references: [id])
+  jobId        String           @map("job_id")
+  job          Job              @relation(fields: [jobId], references: [id])
+  userId       String
+  user         User             @relation(fields: [userId], references: [id])
+  
+  // Tracking
+  openCount    Int              @default(0)
+  clickCount   Int              @default(0)
+  
+  scheduledAt  DateTime?
+  sentAt       DateTime?
+  deliveredAt  DateTime?
+  readAt       DateTime?
+  
+  createdAt    DateTime         @default(now())
+  
+  @@map("messages")
+  @@index([jobId])
+}
+
+model AvailabilitySlot {
+  id           String             @id @default(uuid())
+  jobId        String             @map("job_id")
+  job          Job                @relation(fields: [jobId], references: [id])
+  candidateId  String?            @map("candidate_id")
+  candidate    Candidate?         @relation(fields: [candidateId], references: [id])
+  type         AvailabilityType
+  status       AvailabilityStatus @default(AVAILABLE)
+  start        DateTime
+  end          DateTime
+  holdsUntil   DateTime?          @map("holds_until")
+  createdById  String             @map("created_by_id")
+  createdBy    User               @relation(fields: [createdById], references: [id])
+  aiCallId     String?            @map("ai_call_id")
+  aiCall       AICall?            @relation(fields: [aiCallId], references: [id])
+  interviewId  String?            @map("interview_id")
+  interview    Interview?         @relation(fields: [interviewId], references: [id])
+  metadata     Json?
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  @@map("availability_slots")
+  @@index([jobId])
+  @@index([candidateId])
+  @@index([aiCallId])
+  @@index([interviewId])
+}
+
+// ============================================
+// PHASE 12: Credits
+// ============================================
+
+enum TransactionType {
+  PURCHASE
+  USAGE
+  REFUND
+  BONUS
+  ADJUSTMENT
+  TRANSFER
+}
+
+enum TransactionStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+model CreditBalance {
+  id            String   @id @default(uuid())
+  consultancyId String   @unique
+  balance       Int      @default(0)
+  reserved      Int      @default(0)
+  
+  updatedAt     DateTime @updatedAt
+  
+  @@map("credit_balances")
+}
+
+model CreditTransaction {
+  id            String            @id @default(uuid())
+  consultancyId String
+  
+  type          TransactionType
+  status        TransactionStatus @default(PENDING)
+  amount        Int
+  balance       Int               // balance after transaction
+  
+  description   String
+  metadata      Json?
+  
+  createdAt     DateTime          @default(now())
+  
+  @@map("credit_transactions")
+}
+
+// ============================================
+// Additional Models for Completeness
+// ============================================
+
+// You would add more models here for:
+// - Search (SavedSearch, SearchHistory)
+// - Reports (Report, Dashboard, ExportJob)
+// - Integrations (Integration, Webhook, APIKey, SyncJob)
+// - Analytics (various aggregation tables)
+
+// For now, this schema covers the core functionality
+// Additional models can be added as needed
+
