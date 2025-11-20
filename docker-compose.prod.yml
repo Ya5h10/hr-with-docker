@@ -54,7 +54,8 @@ services:
       EMAIL_FROM: ${EMAIL_FROM:-noreply@scoutly.com}
       
       # Optional: Vapi AI Calling
-      VAPI_API_KEY: ${VAPI_API_KEY}
+      VAPI_API_KEY: ${VAPI_API_KEY:-347804af-5e36-40fe-a458-53151d28e150}
+      VAPI_ASSISTANT_ID: ${VAPI_ASSISTANT_ID:-3a09ad9a-7dd3-4435-8f7c-be4d0d9e5d15}
       VAPI_PHONE_NUMBER: ${VAPI_PHONE_NUMBER}
       
       # Optional: GitHub Token for sourcing

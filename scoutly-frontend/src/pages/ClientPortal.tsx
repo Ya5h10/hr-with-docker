@@ -29,6 +29,7 @@ const ClientPortal: React.FC = () => {
   const jobs: ClientJob[] = [
     {
       id: 'job-1',
+      client_name: 'NVIDIA',
       title: 'Senior Full-Stack Developer',
       department: 'Engineering',
       location: 'San Francisco, CA',
@@ -46,6 +47,7 @@ const ClientPortal: React.FC = () => {
     },
     {
       id: 'job-2',
+      client_name: 'Tesla',
       title: 'Product Manager',
       department: 'Product',
       location: 'New York, NY',
@@ -63,6 +65,7 @@ const ClientPortal: React.FC = () => {
     },
     {
       id: 'job-3',
+      client_name: 'Amazon',
       title: 'UX Designer',
       department: 'Design',
       location: 'Austin, TX',
@@ -144,6 +147,33 @@ const ClientPortal: React.FC = () => {
     },
   ];
 
+  const keyClients = [
+    {
+      name: 'NVIDIA',
+      location: 'Santa Clara, CA',
+      activeJobs: 6,
+      interviews: 14,
+      trend: '+2 new roles this week',
+      color: 'bg-gradient-to-r from-[#1E3A8A] to-[#1F6FEB]',
+    },
+    {
+      name: 'Tesla',
+      location: 'Austin, TX',
+      activeJobs: 4,
+      interviews: 9,
+      trend: 'Hiring for Model 3 program',
+      color: 'bg-gradient-to-r from-[#111827] to-[#4B5563]',
+    },
+    {
+      name: 'Amazon',
+      location: 'Seattle, WA',
+      activeJobs: 5,
+      interviews: 11,
+      trend: 'Priority: AWS & Logistics',
+      color: 'bg-gradient-to-r from-[#EC9F05] to-[#FF4E00]',
+    },
+  ];
+
   return (
     <div className="min-h-screen bg-background">
       {/* Header */}
@@ -189,6 +219,32 @@ const ClientPortal: React.FC = () => {
               </div>
             );
           })}
+        </div>
+
+        {/* Key Clients */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+          {keyClients.map((client) => (
+            <div key={client.name} className="border rounded-xl overflow-hidden">
+              <div className={`${client.color} text-white p-4`}>
+                <p className="text-sm uppercase tracking-wide opacity-80">Strategic Client</p>
+                <h3 className="text-2xl font-semibold mt-1">{client.name}</h3>
+                <p className="text-sm opacity-80">{client.location}</p>
+              </div>
+              <div className="bg-card p-4 grid grid-cols-2 gap-4 text-center">
+                <div>
+                  <p className="text-3xl font-bold text-primary-600">{client.activeJobs}</p>
+                  <p className="text-xs text-muted-foreground">Active Jobs</p>
+                </div>
+                <div>
+                  <p className="text-3xl font-bold text-blue-600">{client.interviews}</p>
+                  <p className="text-xs text-muted-foreground">Interviews</p>
+                </div>
+                <div className="col-span-2">
+                  <p className="text-xs text-muted-foreground">{client.trend}</p>
+                </div>
+              </div>
+            </div>
+          ))}
         </div>
 
         {/* Quick Actions */}
@@ -258,7 +314,7 @@ const ClientPortal: React.FC = () => {
                 <option value="all">All Jobs</option>
                 {jobs.map((job) => (
                   <option key={job.id} value={job.id}>
-                    {job.title}
+                    {job.title} — {job.client_name}
                   </option>
                 ))}
               </select>
@@ -274,8 +330,14 @@ const ClientPortal: React.FC = () => {
                   <div className="flex items-start justify-between mb-3">
                     <div className="flex-1">
                       <h3 className="font-semibold text-lg mb-1">{job.title}</h3>
+                      <div className="flex flex-wrap items-center gap-2 mb-1">
+                        <span className="px-2 py-0.5 text-xs font-medium bg-primary-50 dark:bg-primary-900/30 text-primary-600 rounded-full">
+                          {job.client_name}
+                        </span>
+                        <span className="text-xs text-muted-foreground">{job.department}</span>
+                      </div>
                       <p className="text-sm text-muted-foreground">
-                        {job.department} · {job.location}
+                        {job.location}
                       </p>
                     </div>
                     {job.pending_feedback_count > 0 && (

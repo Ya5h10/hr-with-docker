@@ -589,6 +589,7 @@ export interface ShortlistedCandidate {
 
 export interface ClientJob {
   id: string;
+  client_name: string;
   title: string;
   department: string;
   location: string;
