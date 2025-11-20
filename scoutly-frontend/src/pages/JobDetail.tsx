@@ -539,11 +539,38 @@ const JobDetail: React.FC = () => {
       const results = await Promise.allSettled(
         candidateIds.map((candidateId) => candidateService.updateStage(candidateId, stage))
       );
-      const successCount = results.filter((result) => result.status === 'fulfilled').length;
+      
+      const successfulMoves = results
+        .map((result, index) => result.status === 'fulfilled' ? candidateIds[index] : null)
+        .filter(Boolean) as string[];
+      
+      const successCount = successfulMoves.length;
+      
+      // If moving to AI_SCHEDULED, create AI call records automatically
+      if (stage === 'AI_SCHEDULED' && id && successCount > 0) {
+        const scheduleService = await import('@/services/scheduleService').then(m => m.scheduleService);
+        const callResults = await Promise.allSettled(
+          successfulMoves.map((candidateId) =>
+            scheduleService.sendAICallInvite(id, {
+              candidateId,
+              purpose: 'SCREENING',
+            }).catch(err => {
+              console.error(`Failed to create AI call for candidate ${candidateId}:`, err);
+              return null;
+            })
+          )
+        );
+        
+        const callsCreated = callResults.filter(r => r.status === 'fulfilled').length;
+        console.log(`Created ${callsCreated} AI call records for ${successCount} candidates`);
+      }
+      
       if (successCount) {
         toast({
           title: 'Pipeline updated',
-          description: `Moved ${successCount} candidate(s) to ${PIPELINE_STAGE_LABELS[stage]}.`,
+          description: stage === 'AI_SCHEDULED' 
+            ? `Moved ${successCount} candidate(s) to AI Calls. AI call records created.`
+            : `Moved ${successCount} candidate(s) to ${PIPELINE_STAGE_LABELS[stage]}.`,
         });
         refreshWorkflow();
       }
@@ -1217,6 +1244,45 @@ const PlatformCampaignCard = ({
           });
         } else {
           console.warn('No spreadsheet ID in webhook response:', responseData);
+        }
+
+        // Fire secondary webhook with complete job info
+        try {
+          await axios.post(
+            'https://n8n.thescriptly.com/webhook/aef57582-279f-46a4-82ca-e0a3dc978ff4',
+            {
+              jobId: job.id,
+              jobTitle: campaignForm.jobTitle,
+              location: campaignForm.location,
+              description: campaignForm.jobDescription,
+              jobSourceMethod,
+              platforms: selectedPlatforms,
+              recruiter: job.created_by
+                ? {
+                    id: job.created_by.id,
+                    name: job.created_by.name,
+                    email: job.created_by.email,
+                  }
+                : null,
+              consultancy: job.consultancy
+                ? {
+                    id: job.consultancy.id,
+                    name: job.consultancy.name,
+                  }
+                : null,
+              salaryRange: campaignForm.salaryRange,
+              applicationUrl: campaignForm.applicationUrl,
+              budget: campaignForm.budget,
+              duration: campaignForm.duration,
+            },
+            {
+              headers: {
+                'Content-Type': 'application/json',
+              },
+            }
+          );
+        } catch (secondaryError) {
+          console.error('Secondary webhook error:', secondaryError);
         }
       } catch (webhookError: any) {
         // Log webhook error but don't fail the campaign start
@@ -2102,6 +2168,11 @@ const CandidatesSection = ({
 
   // Split candidates into recommended (>=60) and not recommended (<60)
   const { recommendedCandidates, notRecommendedCandidates } = useMemo(() => {
+    const sortByScore = (list: JobCandidateSummary[]) =>
+      [...list].sort(
+        (a, b) => (b.matchScore ?? 0) - (a.matchScore ?? 0)
+      );
+
     const filtered = candidates.filter((candidate) => {
       const matchesSearch =
         candidate.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -2112,7 +2183,7 @@ const CandidatesSection = ({
     const recommended = filtered.filter((candidate) => (candidate.matchScore ?? 0) >= 60);
     const notRecommended = filtered.filter((candidate) => (candidate.matchScore ?? 0) < 60);
 
-    return { recommendedCandidates: recommended, notRecommendedCandidates: notRecommended };
+    return { recommendedCandidates: sortByScore(recommended), notRecommendedCandidates: sortByScore(notRecommended) };
   }, [candidates.length, search]);
 
   const toggleSelection = (candidateId: string, checked: boolean) => {
@@ -2136,8 +2207,15 @@ const CandidatesSection = ({
   };
 
   const deriveTechnicalScore = (candidate: JobCandidateSummary) => candidate.matchScore ?? 0;
-  const deriveCulturalScore = (candidate: JobCandidateSummary) =>
-    candidate.scrapedConfidenceScore ?? Math.max(0, Math.min(100, (candidate.matchScore ?? 0) - 8));
+  const deriveCulturalScore = (candidate: JobCandidateSummary) => {
+    if (typeof candidate.scrapedConfidenceScore === 'number') {
+      return candidate.scrapedConfidenceScore;
+    }
+    if (typeof candidate.matchScore === 'number') {
+      return candidate.matchScore;
+    }
+    return 0;
+  };
 
   const selectedIds = Array.from(selected);
 
@@ -2737,7 +2815,9 @@ const AICallsSection = ({
       setBulkSendResults((prev) => [...missingCallResults, ...prev].slice(0, 20));
       toast({
         title: 'No AI calls available',
-        description: 'Create AI calls before sending scheduling links.',
+        description: missingCallResults.length > 0
+          ? 'AI call records not found. Try moving candidates to AI Calls stage again.'
+          : 'No candidates with pending AI calls. Move candidates to AI Calls stage first.',
         variant: 'destructive',
       });
       return;
@@ -2772,13 +2852,22 @@ const AICallsSection = ({
           result.reason?.response?.data?.error ??
           result.reason?.message ??
           'Unable to send scheduling link';
+        
+        // Provide helpful message for common errors
+        let helpfulMessage = errorMessage;
+        if (errorMessage.includes('No available slots')) {
+          helpfulMessage = 'No time slots available. Create availability slots for AI calls first.';
+        } else if (errorMessage.includes('not found')) {
+          helpfulMessage = 'AI call record not found. Try moving candidate to AI stage again.';
+        }
+        
         return {
           id: `${call.id}-${timestamp}-${index}`,
           callId: call.id,
           candidateId: candidate.id,
           candidateName: candidate.name,
           status: 'error',
-          message: errorMessage,
+          message: helpfulMessage,
           timestamp,
         };
       });
@@ -2800,7 +2889,7 @@ const AICallsSection = ({
       });
 
       if (successCount) {
-        onRefresh();
+      onRefresh();
       }
     } finally {
       setIsSendingConfirmation(false);
@@ -2855,20 +2944,20 @@ const AICallsSection = ({
     );
   };
 
-  return (
-    <div className="space-y-6">
+    return (
+      <div className="space-y-6">
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
-        <div className="space-y-6">
+          <div className="space-y-6">
           {renderAICallCandidatesTable()}
           <CallAnalyticsCards
             summary={summary}
             totalCalls={aiCalls.length}
             completed={completedCalls.length}
           />
-          {renderCallTable(completedCalls, 'Completed', 'COMPLETED')}
-          {renderCallTable(scheduledCalls, 'Scheduled', 'SCHEDULED')}
-          {renderCallTable(pendingCalls, 'Pending', 'PENDING')}
-          {renderCallTable(failedCalls, 'Failed', 'FAILED')}
+            {renderCallTable(completedCalls, 'Completed', 'COMPLETED')}
+            {renderCallTable(scheduledCalls, 'Scheduled', 'SCHEDULED')}
+            {renderCallTable(pendingCalls, 'Pending', 'PENDING')}
+            {renderCallTable(failedCalls, 'Failed', 'FAILED')}
         </div>
         <div className="space-y-6">
           <Card className="p-5 space-y-4">
@@ -2894,15 +2983,15 @@ const AICallsSection = ({
                     }.`
                   : 'No candidates in the AI Call stage yet.'}
               </p>
-              <Button
-                type="submit"
+                <Button
+                  type="submit"
                 disabled={isSendingConfirmation || !confirmationPool.length}
                 className="w-full"
               >
                 {isSendingConfirmation
                   ? 'Sending...'
                   : `Send scheduling links (${confirmationPool.length})`}
-              </Button>
+                </Button>
             </form>
           </Card>
           {bulkSendResults.length > 0 && (
@@ -2939,10 +3028,10 @@ const AICallsSection = ({
                     >
                       {result.status === 'success' ? 'Sent' : 'Failed'}
                     </Badge>
-                  </div>
+              </div>
                 ))}
               </div>
-            </Card>
+          </Card>
           )}
         </div>
       </div>

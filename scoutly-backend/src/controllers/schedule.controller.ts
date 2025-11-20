@@ -271,7 +271,7 @@ export const sendAICallInvite = async (req: AuthRequest, res: Response) => {
     const job = await ensureJobAccess(jobId, req.user!.consultancyId);
     const candidate = await ensureCandidate(candidateId, jobId, req.user!.consultancyId);
 
-    const slots = await prisma.availabilitySlot.findMany({
+    let slots = await prisma.availabilitySlot.findMany({
       where: {
         jobId,
         type: 'AI_CALL',
@@ -281,6 +281,68 @@ export const sendAICallInvite = async (req: AuthRequest, res: Response) => {
       },
       orderBy: { start: 'asc' },
     });
+
+    // Auto-generate slots if none exist
+    if (!slots.length) {
+      console.log(`No AI call slots found for job ${jobId}. Auto-generating default slots...`);
+      const defaultSlots = [];
+      const now = new Date();
+      
+      // Generate 10 slots over the next 5 business days (2 slots per day: 10am and 2pm)
+      for (let day = 1; day <= 5; day++) {
+        const slotDate = new Date(now);
+        slotDate.setDate(now.getDate() + day);
+        
+        // Skip weekends
+        const dayOfWeek = slotDate.getDay();
+        if (dayOfWeek === 0 || dayOfWeek === 6) continue;
+        
+        // Morning slot: 10:00 AM - 10:30 AM
+        const morningStart = new Date(slotDate);
+        morningStart.setHours(10, 0, 0, 0);
+        const morningEnd = new Date(morningStart);
+        morningEnd.setMinutes(30);
+        
+        // Afternoon slot: 2:00 PM - 2:30 PM
+        const afternoonStart = new Date(slotDate);
+        afternoonStart.setHours(14, 0, 0, 0);
+        const afternoonEnd = new Date(afternoonStart);
+        afternoonEnd.setMinutes(30);
+        
+        defaultSlots.push(
+          {
+            jobId,
+            type: 'AI_CALL',
+            status: AvailabilityStatus.AVAILABLE,
+            start: morningStart,
+            end: morningEnd,
+          },
+          {
+            jobId,
+            type: 'AI_CALL',
+            status: AvailabilityStatus.AVAILABLE,
+            start: afternoonStart,
+            end: afternoonEnd,
+          }
+        );
+      }
+      
+      if (defaultSlots.length > 0) {
+        await prisma.availabilitySlot.createMany({ data: defaultSlots });
+        console.log(`Created ${defaultSlots.length} default AI call slots for job ${jobId}`);
+        
+        // Fetch the newly created slots
+        slots = await prisma.availabilitySlot.findMany({
+          where: {
+            jobId,
+            type: 'AI_CALL',
+            status: AvailabilityStatus.AVAILABLE,
+            OR: [{ candidateId: null }, { candidateId }],
+          },
+          orderBy: { start: 'asc' },
+        });
+      }
+    }
 
     if (!slots.length) {
       return res.status(400).json({ error: 'No available slots to include in the invite' });
